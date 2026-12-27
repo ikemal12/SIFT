@@ -85,3 +85,52 @@ def find_keypoints(dog_pyramid, contrast_threshold=0.03, edge_ratio=10.0, border
                     })
 
     return keypoints
+
+def assign_orientations(keypoints, gaussian_pyramid, s=3, sigma=1.6, num_bins=36):
+    k = 2 ** (1.0 / s)
+    oriented_keypoints = []
+
+    for kp in keypoints:
+        o = kp["octave"]
+        scale = kp["scale"]
+        y, x = kp["y"], kp["x"]
+
+        img = gaussian_pyramid[o][scale]
+        h, w = img.shape
+
+        scale_sigma = sigma * (k ** scale)
+        weight_sigma = 1.5 * scale_sigma
+        radius = int(round(3 * weight_sigma))
+
+        hist = np.zeros(num_bins, dtype=np.float32)
+
+        for dy_offset in range(-radius, radius + 1):
+            py = y + dy_offset
+            if py <= 0 or py >= h - 1:
+                continue
+
+            for dx_offset in range(-radius, radius + 1):
+                px = x + dx_offset
+                if px <= 0 or px >= w - 1:
+                    continue
+
+                dx = img[py, px + 1] - img[py, px - 1]
+                dy = img[py + 1, px] - img[py - 1, px]
+
+                magnitude = np.sqrt(dx ** 2 + dy ** 2)
+                angle = (np.degrees(np.arctan2(dy, dx)) + 360) % 360
+
+                distance_sq = dx_offset ** 2 + dy_offset ** 2
+                weight = np.exp(-distance_sq / (2.0 * weight_sigma ** 2))
+
+                bin_idx = int(np.floor(angle / (360.0 / num_bins))) % num_bins
+                hist[bin_idx] += weight * magnitude
+
+        best_bin = np.argmax(hist)
+        dominant_angle = (best_bin + 0.5) * (360.0 / num_bins)
+
+        kp_with_angle = kp.copy()
+        kp_with_angle["angle"] = dominant_angle
+        oriented_keypoints.append(kp_with_angle)
+
+    return oriented_keypoints
