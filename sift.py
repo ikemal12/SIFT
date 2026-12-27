@@ -205,3 +205,17 @@ def compute_descriptors(keypoints, gaussian_pyramid, s=3, sigma=1.6):
         descriptors.append(vec)
 
     return valid_keypoints, np.array(descriptors, dtype=np.float32)
+
+def match_descriptors(desc1, desc2, ratio_threshold=0.75):
+    matches = []
+    for i, d1 in enumerate(desc1):
+        distances = np.linalg.norm(desc2 - d1, axis=1)
+        if len(distances) < 2:
+            continue
+
+        idx = np.argsort(distances)
+        best, second_best = idx[0], idx[1]
+        if distances[best] < ratio_threshold * distances[second_best]:
+            matches.append((i, best))
+
+    return matches
