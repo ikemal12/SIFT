@@ -134,3 +134,74 @@ def assign_orientations(keypoints, gaussian_pyramid, s=3, sigma=1.6, num_bins=36
         oriented_keypoints.append(kp_with_angle)
 
     return oriented_keypoints
+
+def compute_descriptors(keypoints, gaussian_pyramid, s=3, sigma=1.6):
+    k = 2 ** (1.0 / s)
+    valid_keypoints = []
+    descriptors = []
+
+    for kp in keypoints:
+        o = kp["octave"]
+        scale = kp["scale"]
+        y, x = kp["y"], kp["x"]
+        angle = np.radians(kp["angle"])
+
+        img = gaussian_pyramid[o][scale]
+        h, w = img.shape
+
+        scale_sigma = sigma * (k ** scale)
+        step = 0.5 * scale_sigma
+        weight_sigma = 8.0 * step
+
+        cos_t = np.cos(angle)
+        sin_t = np.sin(angle)
+
+        hist = np.zeros((4, 4, 8), dtype=np.float32)
+        out_of_bounds = False
+
+        for i in range(16):
+            du = (i - 7.5) * step
+            for j in range(16):
+                dv = (j - 7.5) * step
+
+                rotated_x = cos_t * du - sin_t * dv
+                rotated_y = sin_t * du + cos_t * dv
+
+                px = int(round(x + rotated_x))
+                py = int(round(y + rotated_y))
+
+                if px <= 0 or px >= w - 1 or py <= 0 or py >= h - 1:
+                    out_of_bounds = True
+                    break
+
+                dx = img[py, px + 1] - img[py, px - 1]
+                dy = img[py + 1, px] - img[py - 1, px]
+                magnitude = np.sqrt(dx ** 2 + dy ** 2)
+                gradient_angle = (np.degrees(np.arctan2(dy, dx)) - kp["angle"] + 360) % 360
+
+                weight = np.exp(-(rotated_x ** 2 + rotated_y ** 2) / (2.0 * weight_sigma ** 2))
+
+                cell_x = i // 4
+                cell_y = j // 4
+                orientation_bin = int(np.floor(gradient_angle / 45.0)) % 8
+                hist[cell_y, cell_x, orientation_bin] += weight * magnitude
+
+            if out_of_bounds:
+                break
+
+        if out_of_bounds:
+            continue
+
+        vec = hist.flatten()
+        norm = np.linalg.norm(vec)
+        if norm > 1e-6:
+            vec /= norm
+            vec = np.clip(vec, 0.0, 0.2)
+            norm2 = np.linalg.norm(vec)
+            if norm2 > 1e-6:
+                vec /= norm2
+
+        valid_keypoints.append(kp)
+        descriptors.append(vec)
+
+    return valid_keypoints, np.array(descriptors, dtype=np.float32)
